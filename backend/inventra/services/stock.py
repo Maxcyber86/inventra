@@ -357,6 +357,9 @@ async def edit_lot(ctx: Ctx, lot_id: uuid.UUID, changes: dict[str, Any]) -> Oper
     return await _finish(ctx, op, product)
 
 
+RESTORES = ("open", "freeze", "thaw", "transfer", "edit")  # ihr Storno stellt auch Angaben der Charge wieder her
+
+
 async def reverse(ctx: Ctx, operation_id: uuid.UUID) -> Operation:
     """Storniert einen Vorgang vollständig durch Gegenbuchungen oder gar nicht."""
     ctx.require_write()
@@ -371,7 +374,9 @@ async def reverse(ctx: Ctx, operation_id: uuid.UUID) -> Operation:
     if await ctx.db.scalar(select(StockMovement.id).where(StockMovement.reverses_id.in_([m.id for m in preview])).limit(1)):
         raise Conflict("Der Vorgang wurde bereits storniert.", code="already_reversed")
     op, product = Operation(), None
-    for move in sorted(preview, key=lambda m: m.id, reverse=True):
+    restores = {m.lot_id for m in preview if m.kind in RESTORES}
+    # Je Charge rückwärts nach ihrem Stand: Kennungen aus derselben Millisekunde haben keine verlässliche Reihenfolge
+    for move in sorted(preview, key=lambda m: (m.lot_id, m.lot_version), reverse=True):
         lot = await ctx.db.scalar(select(StockLot).where(StockLot.id == move.lot_id).execution_options(populate_existing=False))
         assert lot is not None
         product = await ctx.db.scalar(select(Product).where(Product.id == move.product_id))
@@ -379,10 +384,9 @@ async def reverse(ctx: Ctx, operation_id: uuid.UUID) -> Operation:
         new_quantity = q(lot.quantity - move.quantity)
         if new_quantity < 0:
             raise Conflict("Der Bestand wurde seitdem weiter verbraucht; der Vorgang lässt sich nicht mehr stornieren.")
-        if move.kind in ("open", "freeze", "thaw", "transfer", "edit"):
-            touched = lot.version != move.lot_version and lot not in op.lots
-            if touched:
-                raise Conflict("Diese Charge wurde seitdem verändert; der Vorgang lässt sich nicht mehr stornieren.")
+        if lot.id in restores and lot not in op.lots and lot.version != move.lot_version:
+            raise Conflict("Diese Charge wurde seitdem verändert; der Vorgang lässt sich nicht mehr stornieren.")
+        if move.kind in RESTORES:
             for key in SNAPSHOT:
                 if key == "quantity":
                     continue

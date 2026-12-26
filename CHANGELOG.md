@@ -7,6 +7,7 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen 
 - Artikelseite stürzte ab, wenn das Gerät den Artikel noch aus einer Version vor 1.3.0 zwischengespeichert hatte. Der gespeicherte Stand gilt jetzt nur für die Version, die ihn geschrieben hat. Einkaufslisten bleiben auch nach einem Update ohne Empfang lesbar
 - Scheitert eine Ansicht an gespeicherten Daten, lädt sie sich mit frischen Daten neu. „Neu laden“ verwirft den gespeicherten Stand
 - Alle Ansichten und Dialoge werden automatisch auch mit leerem Haushalt, nur mit Pflichtangaben, mit fehlenden Werten und mit einem alten Stand auf dem Gerät geprüft
+- Stornieren nach Umlagern oder Einfrieren einer Teilmenge prüft spätere Änderungen jetzt immer. Bisher hing das in seltenen Fällen von der Reihenfolge zweier Buchungen derselben Millisekunde ab
 
 ## 1.3.2 (26.12.2026)
 

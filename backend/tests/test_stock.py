@@ -1,6 +1,9 @@
 import asyncio
+import itertools
 import uuid
 from datetime import date, timedelta
+
+import pytest
 
 from inventra.services import expiry
 
@@ -69,6 +72,25 @@ async def test_freeze_thaw_transfer(api):
     thawed = next(x for x in await lots(api, p) if x["id"] == frozen["id"])
     assert thawed["expires_on"] == day(1) and thawed["expires_basis"] == "thawed" and not thawed["frozen"]
     assert (await api.post(f"/stock/operations/{done['operation_id']}/reverse", status=409))["code"] == "conflict"
+
+
+@pytest.mark.parametrize("step", [1, -1])
+async def test_reversal_does_not_depend_on_id_order(api, monkeypatch, step):
+    """Buchungen derselben Millisekunde können in beliebiger Reihenfolge nummeriert sein."""
+    ids = itertools.count(1 << 40, step)
+    base = uuid.uuid4().int >> 64 << 64
+    monkeypatch.setattr("inventra.db.uuid7", lambda: uuid.UUID(int=base | next(ids)))
+    p = await api.product("Lachs", date_type="use_by", days_after_freeze=90)
+    fridge, freezer = await api.location("Kühlschrank"), await api.location("Gefrierschrank")
+    lot = (await api.post("/stock/intake", {"product_id": p["id"], "quantity": 4, "printed_on": day(1), "location_id": fridge}))["lots"][0]
+    frozen = await api.post("/stock/transfer", {"lot_ids": [lot["id"]], "location_id": freezer, "quantity": 3})
+    await api.post(f"/stock/operations/{frozen['operation_id']}/reverse")
+    rows = await lots(api, p)
+    assert len(rows) == 1 and rows[0]["quantity"] == 4 and not rows[0]["frozen"]
+    frozen = await api.post("/stock/transfer", {"lot_ids": [lot["id"]], "location_id": freezer, "quantity": 3})
+    part = next(x for x in await lots(api, p) if x["frozen"])
+    await api.post("/stock/transfer", {"lot_ids": [part["id"]], "location_id": fridge})
+    assert (await api.post(f"/stock/operations/{frozen['operation_id']}/reverse", status=409))["code"] == "conflict"
 
 
 async def test_reversal(api):

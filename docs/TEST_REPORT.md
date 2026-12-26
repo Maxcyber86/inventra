@@ -10,7 +10,7 @@ Stand 26.12.2026, Version 1.3.3. Unterschieden wird zwischen drei Umgebungen:
 
 | Prüfung | Ergebnis |
 |---|---|
-| Backend: Einheit, Integration, API, Mandantentrennung, MCP, Single Sign-on, Migration, Versionswechsel, Nährwerte, Push | 185 bestanden |
+| Backend: Einheit, Integration, API, Mandantentrennung, MCP, Single Sign-on, Migration, Versionswechsel, Nährwerte, Push | 187 bestanden |
 | Oberfläche: Einheitentests | 34 bestanden |
 | Browsertests gesamt (Chromium, Maße von iPhone, iPad und Desktop) | 409 bestanden, 0 fehlgeschlagen |
 | davon Ansichten hell und dunkel: WCAG 2.2 AA (axe), Überläufe, Konsolenfehler | bestanden |
