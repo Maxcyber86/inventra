@@ -22,7 +22,20 @@ docker compose up -d --wait
 | Schalter | Wirkung |
 |---|---|
 | `--netz NAME` | verbindet Inventra mit dem Docker-Netz eines vorhandenen Reverse Proxys statt Ports zu veröffentlichen. Ziele sind dann `http://inventra-web:8080` und `http://inventra-mcp:8000`. |
+| `--subnetz A.B.C.0/24` | Adressbereich für die Docker-Netze von Inventra, sonst sucht das Skript einen freien aus `172.31.x.0/24` |
 | `--bauen` | baut das Image aus dem Quellcode, statt es herunterzuladen (`docker compose build`, danach `up`) |
+
+## Adressbereiche
+
+Inventra legt eigene Docker-Netze mit festen, kleinen Adressbereichen an. Sie dürfen kein Netz überdecken, aus dem du den Host erreichst: Heimnetz, VPN oder ein zweiter Standort. Sonst schickt der Host seine Antworten dorthin in das Docker-Netz, und er ist von dort nicht mehr erreichbar.
+
+`setup.sh` und das Installationsskript für Unraid vergleichen mit allen Docker-Netzen und Routen des Hosts. Netze, die der Host nur über sein Standardgateway erreicht, sind für die Skripte nicht sichtbar. Prüfe das selbst mit einer Adresse aus jedem dieser Netze:
+
+```bash
+ip route get 192.168.1.50   # muss über das Gateway gehen (via …), nicht über eine Bridge (dev br-…)
+```
+
+Zum Ändern die Werte `INVENTRA_SUBNET_…` in der `.env` anpassen (jeweils `/24` bis `/28`), danach `docker compose down && docker compose up -d --wait`. Die Daten bleiben erhalten.
 
 ## Reverse Proxy
 
@@ -57,7 +70,7 @@ Erreicht der Proxy Inventra aus einem anderen Netz als `172.16.0.0/12`, gehört 
 docker compose pull && docker compose up -d --wait
 ```
 
-`INVENTRA_VERSION=stable` folgt jeder neuen Version, eine Nummer wie `1.3.3` hält sie fest. Ändert sich die Compose-Datei, weist der [Changelog](../CHANGELOG.md) darauf hin, dann vorher `git pull`.
+`INVENTRA_VERSION=stable` folgt jeder neuen Version, eine Nummer wie `1.3.4` hält sie fest. Ändert sich die Compose-Datei, weist der [Changelog](../CHANGELOG.md) darauf hin, dann vorher `git pull`.
 
 Bei jedem Versionswechsel sichert Inventra vor dem Start selbst die Datenbank nach `backups/vor-update` (die letzten 5 bleiben). Schlägt diese Sicherung fehl und wäre eine Änderung am Datenbankschema nötig, startet die neue Version nicht und die Datenbank bleibt unverändert.
 
@@ -76,6 +89,7 @@ Bei jedem Versionswechsel sichert Inventra vor dem Start selbst die Datenbank na
 | `INVENTRA_DB_PASSWORD`, `INVENTRA_DB_ADMIN_PASSWORD` | gelten nur beim ersten Start; später zusätzlich in PostgreSQL ändern | zufällig |
 | `INVENTRA_SECRET_KEY` | verschlüsselt gespeicherte Schlüssel | zufällig |
 | `INVENTRA_SETUP_TOKEN` | Ersteinrichtung | zufällig |
+| `INVENTRA_SUBNET_INTERNAL`, `INVENTRA_SUBNET_EGRESS`, `INVENTRA_SUBNET_PROXY` | Adressbereiche der Docker-Netze, siehe [Adressbereiche](#adressbereiche) | `172.31.120.0/26`, `.64/26`, `.128/26` |
 | `INVENTRA_TRUSTED_PROXIES` | Netze, deren Angabe der Client-Adresse vertraut wird | Docker-Netze |
 | `INVENTRA_CPUSET_WEB`, `INVENTRA_CPUSET_BATCH` | CPU-Kerne für Oberfläche und API, für Hintergrunddienste | alle |
 | `INVENTRA_BACKUP_AT`, `INVENTRA_BACKUP_KEEP_DAILY`, `INVENTRA_BACKUP_KEEP_WEEKLY` | Zeitpunkt und Aufbewahrung | 04:15, 14, 8 |

@@ -26,6 +26,12 @@ foreach ($c['services'] as $n => $s) {
 }
 foreach ($c['networks'] ?? [] as $n => $v) {
   if (!in_array($n, ['internal', 'egress', 'proxy'], true) || isset($v['driver']) || !empty($v['driver_opts'])) no("Netz $n");
+  foreach ($v['ipam'] ?? [] as $k => $i) if ($k !== 'config' || $n === 'proxy') no("Netz $n: ipam");
+  foreach ($v['ipam']['config'] ?? [] as $i) {
+    // Nur kleine private Bereiche, damit kein Netz des Betreibers überdeckt wird
+    if (array_keys($i) !== ['subnet'] || !preg_match('#^(10\.\d+|172\.(1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+/(2[4-8])$#D', $i['subnet'])) no("Netz $n: Subnetz");
+    echo $i['subnet'], "\n";
+  }
   if ($n === 'internal' && ($v['internal'] ?? false) !== true) no('Das interne Netz muss abgeschottet bleiben');
   if ($n !== 'proxy' && (!empty($v['external']) || ($v['name'] ?? '') !== "inventra_$n")) no("Netz $n");
   if ($n === 'proxy' && ($v['name'] ?? '') !== '@PROXY_NETWORK@') no('Netz des Reverse Proxys');

@@ -1,6 +1,6 @@
 [project]
 name = "inventra"
-version = "1.3.3"
+version = "1.3.4"
 description = "Inventra – Inventar- und Haushaltsverwaltung"
 license = "MIT"
 authors = [{ name = "Christian Heitzer" }]

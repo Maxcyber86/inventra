@@ -1,6 +1,6 @@
 # Testbericht
 
-Stand 26.12.2026, Version 1.3.3. Unterschieden wird zwischen drei Umgebungen:
+Stand 26.12.2026, Version 1.3.4. Unterschieden wird zwischen drei Umgebungen:
 
 - **A Automatische Tests:** Backend gegen echtes PostgreSQL 18, Oberfläche in Chromium mit echtem Backend.
 - **B Probebetrieb:** alle sieben Container mit den produktiven Images hinter einem HTTPS-Proxy mit HTTP/2, leere Datenbank, `frontend/tests/abnahme.mjs`.
@@ -81,6 +81,8 @@ Im Probebetrieb mit eigener Registry und vorhandenen Daten, Version 1.3.2:
 | Geänderte Compose-Datei in der neuen Version | bestanden, übernommen und mit `zurueck` wieder zurückgenommen |
 | Compose-Datei mit fremdem Verzeichnis, fremdem Image, Ports, `privileged`, Host-Netz, fremdem Docker-Netz, `env_file` oder ohne Schutzoptionen | jede Variante abgelehnt, nichts geändert |
 | Umstellung einer Installation der Version 1.3.1 mit zwei Images auf das gemeinsame Image, hin und zurück | bestanden, Daten und Anmeldungen erhalten |
+| Update von 1.3.3 auf 1.3.4 mit Compose 5.5.0, wenn Docker zuvor `192.168.0.0/20` vergeben hatte | bestanden, beide Netze durch die festen Bereiche ersetzt, Daten erhalten, Rückweg geprüft |
+| Adressbereich, der sich mit einem vorhandenen Docker-Netz überschneidet | abgelehnt, nichts geändert |
 | Neuinstallation mit `deploy/setup.sh`: mit Ports, im Proxy-Netz, aus dem Quellcode gebaut | bestanden, nach 19 Sekunden bereit |
 | Image mit zu altem Schema | bestanden, Start wird mit Erklärung verweigert |
 

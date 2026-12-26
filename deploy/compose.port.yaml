@@ -4,3 +4,7 @@ services:
     ports: ["${INVENTRA_BIND:-127.0.0.1}:${INVENTRA_WEB_PORT:-8480}:8080"]
   inventra-mcp:
     ports: ["${INVENTRA_BIND:-127.0.0.1}:${INVENTRA_MCP_PORT:-8490}:8000"]
+networks:
+  proxy:
+    ipam:
+      config: [{ subnet: "${INVENTRA_SUBNET_PROXY:-172.31.120.128/26}" }]

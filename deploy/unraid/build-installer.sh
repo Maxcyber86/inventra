@@ -21,6 +21,7 @@ files() {
   embed "\$DIR/compose.override.yaml" 644 < unraid/compose.override.yaml
   embed "\$DIR/db-init.sh" 755 < db-init.sh
   embed "\$DIR/backup.sh" 755 < backup.sh
+  embed "\$DATA/bin/netze.sh" 600 < netze.sh
   fill < unraid/inventra-deploy | embed "\$DATA/bin/inventra-deploy" 700
   fill < unraid/pruefe-stack.php | embed "\$DATA/bin/pruefe-stack.php" 600
 }

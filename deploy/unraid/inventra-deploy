@@ -14,6 +14,8 @@ OLD=$DATA/bin/vorher
 read -r -a ARG <<< "${SSH_ORIGINAL_COMMAND:-${*:-}}"
 VERB=${ARG[0]:-help}; VALUE=${ARG[1]:-}
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.]{1,20})?$'
+# shellcheck source=/dev/null
+. "$DATA/bin/netze.sh"
 SERVICES=' web api mcp worker print db backup '
 
 note() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
@@ -21,10 +23,23 @@ fail() { note "FEHLER: $*"; exit 1; }
 dc() { docker compose --project-directory "$DIR" -p inventra -f "$DIR/compose.yaml" -f "$DIR/compose.override.yaml" "$@"; }
 current() { sed -n 's/^INVENTRA_VERSION=//p' "$DIR/.env"; }
 set_version() { sed -i "s/^INVENTRA_VERSION=.*/INVENTRA_VERSION=$1/" "$DIR/.env"; }
-up() { dc up -d --wait --wait-timeout 600 --remove-orphans; }
+up() { fresh_net; dc up -d --wait --wait-timeout 600 --remove-orphans; }
+fresh_net() { # Compose ersetzt ein Netz mit geändertem Subnetz je nach Version gar nicht oder scheitert daran. down entfernt nur Container und Netze, keine Daten.
+  stale_net || return 0
+  note "Docker-Netze werden neu angelegt"; dc down --remove-orphans
+}
+stale_net() {
+  local net want have
+  for net in internal egress; do
+    want=$(dc config --format json | php -r '$c = json_decode(stream_get_contents(STDIN), true); echo $c["networks"][$argv[1]]["ipam"]["config"][0]["subnet"] ?? "";' "$net")
+    have=$(docker network inspect "inventra_$net" --format '{{(index .IPAM.Config 0).Subnet}}' 2> /dev/null || true)
+    if [ -n "$want" ] && [ "$want" != "$have" ] && [ -n "$(dc ps -aq)" ]; then return 0; fi
+  done
+  return 1
+}
 running() { docker exec inventra-api python -c 'import inventra; print(inventra.__version__)' 2>/dev/null || cat "$DATA/files/.version" 2>/dev/null || true; }
 refresh_stack() { # Übernimmt die Compose-Datei, die zum Image der Version gehört. Der bisherige Stand bleibt in $OLD.
-  local new box file changed='' json
+  local new box file changed='' json nets net used hit
   new=$(mktemp -d); box=$(docker create "$IMAGE:$1") || return 1
   docker cp -q "$box:/app/deploy/." "$new" 2> /dev/null || { docker rm "$box" > /dev/null; rm -rf "$new"; return 0; } # ältere Version ohne Compose-Datei
   docker rm "$box" > /dev/null
@@ -38,7 +53,11 @@ refresh_stack() { # Übernimmt die Compose-Datei, die zum Image der Version geh�
       note "Compose-Datei abgelehnt: nicht erlaubtes Schlüsselwort"; rm -rf "$new"; return 1
     fi
     json=$(docker compose --project-directory "$DIR" -p inventra -f "$new/compose.yaml" -f "$DIR/compose.override.yaml" config --format json) &&
-      php "$DATA/bin/pruefe-stack.php" "$DATA" "$DIR" <<< "$json" 2> >(tee -a "$LOG" >&2) || { rm -rf "$new"; return 1; }
+      nets=$(php "$DATA/bin/pruefe-stack.php" "$DATA" "$DIR" <<< "$json" 2> >(tee -a "$LOG" >&2)) || { rm -rf "$new"; return 1; }
+    used=$(netz_belegt)
+    for net in $nets; do
+      if hit=$(netz_kollision "$net" "$used"); then note "Subnetz $net überschneidet sich mit $hit, bitte INVENTRA_SUBNET_… in .env ändern"; rm -rf "$new"; return 1; fi
+    done
     mkdir -p "$OLD"
     for file in $STACK; do cp -p "$DIR/$file" "$OLD/$file"; done
     running > "$OLD/version"
@@ -55,9 +74,11 @@ old_stack() { # Compose-Datei zurückholen, wenn sie zur Version gehört
   rm -f "$OLD/version"; note "Compose-Datei von $1 wieder eingesetzt"
 }
 back() { # back VERSION: hält die Version fest, damit ein Auto-Update sie nicht gleich wieder ersetzt
-  local app="inventra-web inventra-api inventra-mcp inventra-worker inventra-print" from dump
+  local from dump
   from=$(cat "$DATA/files/.version" 2>/dev/null || true)
-  dc stop $app; set_version "$1"; old_stack "$1"
+  # down entfernt nur Container und Netze, keine Daten. So passen die Netze auch dann, wenn sich ihre Adressbereiche unterscheiden.
+  dc down --remove-orphans; set_version "$1"; old_stack "$1"
+  dc up -d --wait --wait-timeout 180 inventra-db; dc up -d --no-deps inventra-backup
   # Kennt die alte Version das Schema nicht, hilft nur der Datenbankstand von vor der Aktualisierung
   if ! dc run --rm --no-deps -T inventra-api alembic upgrade head > /dev/null 2>&1; then
     dump=$(cd "$DATA/backups/vor-update" && ls -1 -- *-"$1"-vor-"$from".dump 2>/dev/null | sort | tail -1)

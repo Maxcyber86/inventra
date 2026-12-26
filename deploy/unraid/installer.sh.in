@@ -99,6 +99,13 @@ else
   done
   echo "    .env ist vorhanden, die Zugangsdaten bleiben unverändert."
 fi
+if ! grep -q '^INVENTRA_SUBNET_INTERNAL=' "$DIR/.env"; then
+  # shellcheck source=/dev/null
+  . "$DATA/bin/netze.sh"
+  block=$(netz_waehlen) || { echo "Kein freier Adressbereich für die Docker-Netze gefunden. Bitte INVENTRA_SUBNET_INTERNAL und INVENTRA_SUBNET_EGRESS in $DIR/.env eintragen."; exit 1; }
+  { echo "# Adressbereiche der Docker-Netze. Sie dürfen kein Heimnetz und kein VPN überdecken."; netz_zeilen "$block" | grep -v PROXY; } >> "$DIR/.env"
+  echo "    Docker-Netze: $block.0/24"
+fi
 docker compose --project-directory "$DIR" -p inventra -f "$DIR/compose.yaml" -f "$DIR/compose.override.yaml" config -q
 
 echo "5/6 Deploy-Zugang einrichten"

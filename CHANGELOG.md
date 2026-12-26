@@ -2,6 +2,13 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionen nach [SemVer](https://semver.org/lang/de/).
 
+## 1.3.4 (26.12.2026)
+
+- Die Docker-Netze haben feste, kleine Adressbereiche (`172.31.120.0/24`, in `.env` änderbar). Bisher wählte Docker selbst und nahm bei vollem Vorrat `192.168.0.0/20`. Das konnte Heimnetz oder VPN überdecken, der Host war von dort nicht mehr erreichbar
+- `setup.sh` und das Installationsskript für Unraid suchen einen freien Bereich. `inventra-deploy` prüft vor jeder Übernahme auf Überschneidungen
+- Anmeldeschutz: Die Adresse des Geräts wird auch dann richtig erkannt, wenn die Docker-Netze außerhalb von `172.16.0.0/12` liegen. Zuvor teilten sich in diesem Fall alle Geräte ein Limit
+- Hinweis für vorhandene Installationen ohne Unraid-Skript: `git pull`, danach einmal `docker compose down && docker compose up -d --wait`. Daten bleiben erhalten
+
 ## 1.3.3 (26.12.2026)
 
 - Artikelseite stürzte ab, wenn das Gerät den Artikel noch aus einer Version vor 1.3.0 zwischengespeichert hatte. Der gespeicherte Stand gilt jetzt nur für die Version, die ihn geschrieben hat. Einkaufslisten bleiben auch nach einem Update ohne Empfang lesbar

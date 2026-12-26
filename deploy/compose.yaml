@@ -14,6 +14,10 @@ x-hardening: &hardening
   security_opt: ["no-new-privileges:true"]
   logging: *logging
 
+# Ändert sich ein Subnetz, legt Compose damit auch die übrigen Container neu an, statt sie am alten Netz hängen zu lassen
+x-net: &net
+  inventra.subnet: ${INVENTRA_SUBNET_INTERNAL:-172.31.120.0/26}
+
 x-app: &app
   <<: *hardening
   image: ${INVENTRA_IMAGE:-ghcr.io/maxcyber86/inventra}:${INVENTRA_VERSION:-stable}
@@ -29,7 +33,8 @@ x-app: &app
     INVENTRA_DATABASE_URL: postgresql+psycopg://inventra:${INVENTRA_DB_PASSWORD}@inventra-db:5432/inventra
     INVENTRA_SECRET_KEY: ${INVENTRA_SECRET_KEY}
     INVENTRA_SETUP_TOKEN: ${INVENTRA_SETUP_TOKEN}
-    INVENTRA_TRUSTED_PROXIES: ${INVENTRA_TRUSTED_PROXIES:-172.16.0.0/12}
+    # Das interne Netz gehört immer dazu, sonst gilt für alle Geräte die Adresse der Oberfläche
+    INVENTRA_TRUSTED_PROXIES: ${INVENTRA_SUBNET_INTERNAL:-172.31.120.0/26},${INVENTRA_TRUSTED_PROXIES:-172.16.0.0/12}
     INVENTRA_ANTHROPIC_API_KEY: ${INVENTRA_ANTHROPIC_API_KEY:-}
     INVENTRA_AI_MONTHLY_BUDGET_USD: ${INVENTRA_AI_MONTHLY_BUDGET_USD:-10}
     INVENTRA_PRODUCT_API_CONTACT: ${INVENTRA_PRODUCT_API_CONTACT:-}
@@ -141,6 +146,7 @@ services:
   inventra-db:
     image: postgres:18-alpine
     container_name: inventra-db
+    labels: *net
     restart: unless-stopped
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
@@ -172,6 +178,7 @@ services:
     <<: *hardening
     image: postgres:18-alpine
     container_name: inventra-backup
+    labels: *net
     user: "10001:10001"
     init: true
     entrypoint: [sh, /backup.sh]
@@ -203,10 +210,16 @@ services:
       retries: 3
       start_period: 5m
 
+# Feste, kleine Subnetze: Ohne Angabe wählt Docker selbst und nimmt bei vollem Vorrat 192.168.x.x/20. Das überdeckt leicht
+# ein Heimnetz oder VPN, und der Host ist von dort nicht mehr erreichbar. Ändern in .env, siehe docs/DEPLOYMENT.md
 networks:
   internal:
     internal: true
+    ipam:
+      config: [{ subnet: "${INVENTRA_SUBNET_INTERNAL:-172.31.120.0/26}" }]
   egress:
+    ipam:
+      config: [{ subnet: "${INVENTRA_SUBNET_EGRESS:-172.31.120.64/26}" }]
   # Hier hängen nur Oberfläche und MCP-Server. compose.port.yaml veröffentlicht Ports, sonst das Netz des eigenen Reverse Proxys verwenden.
   proxy:
     name: ${INVENTRA_PROXY_NETWORK:-inventra-proxy}
