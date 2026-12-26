@@ -1,0 +1,4 @@
+# Verbindet Oberfläche und MCP-Server mit dem vorhandenen Docker-Netz des Reverse Proxys (INVENTRA_PROXY_NETWORK)
+networks:
+  proxy:
+    external: true

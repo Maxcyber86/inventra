@@ -1,0 +1,60 @@
+[project]
+name = "inventra"
+version = "1.3.2"
+description = "Inventra – Inventar- und Haushaltsverwaltung"
+license = "MIT"
+authors = [{ name = "Christian Heitzer" }]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "fastapi>=0.168,<0.169",
+  "uvicorn[standard]>=0.58,<0.59",
+  "sqlalchemy[asyncio]>=2.1,<2.2",
+  "psycopg[binary,pool]>=3.3,<3.4",
+  "alembic>=1.20,<1.21",
+  "pydantic[email]>=2.14,<3",
+  "pydantic-settings>=2.5,<3",
+  "procrastinate>=3.12,<4",
+  "anthropic>=2.25,<3",
+  "mcp>=2.4,<3",
+  "httpx>=0.29,<0.30",
+  "argon2-cffi>=25.1",
+  "cryptography>=45",
+  "webauthn>=3.1,<4",
+  "joserfc>=1.8,<2",
+  "pywebpush>=2.5,<3",
+  "pillow>=13,<14",
+  "reportlab>=5.2,<6",
+  "segno>=1.6.6,<2",
+  "pypdfium2>=5.16,<6",
+  "python-multipart>=0.0.37",
+  "recipe-scrapers>=15.14,<16",
+  "jsonschema>=4.23",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.2", "pytest-asyncio>=1.0", "ruff>=0.17", "mypy>=2.5", "pip-audit>=2.7", "zxing-cpp>=2.2"]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "ASYNC", "RUF"]
+ignore = ["B008", "S101", "RUF001", "RUF002", "RUF003", "RUF012", "E501"]
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+"inventra/migrations/*" = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.mypy]
+python_version = "3.13"
+ignore_missing_imports = true
+check_untyped_defs = true

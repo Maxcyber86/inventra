@@ -1,0 +1,92 @@
+# Prüft jeden Stand auf main. Steht in backend/inventra/__init__.py eine Version, die es noch nicht gibt,
+# wird zusätzlich das Image in der Registry des Repository-Inhabers veröffentlicht. Ablauf: docs/DEPLOYMENT.md
+name: Prüfen und veröffentlichen
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Eine laufende Veröffentlichung nie abbrechen
+  cancel-in-progress: false
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env: { POSTGRES_USER: inventra, POSTGRES_PASSWORD: inventra, POSTGRES_DB: inventra }
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U inventra" --health-interval 3s --health-retries 20
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v6
+      - run: pipx install "uv>=0.11,<0.12"
+      - run: uv sync --frozen
+      - run: uv run ruff check inventra tests
+      - run: uv run mypy inventra
+      - run: uv run pytest -q
+
+  oberflaeche:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - run: npm run lint
+      - run: npx vitest run
+      - run: npm run build
+
+  veroeffentlichen:
+    if: github.event_name == 'push'
+    needs: [backend, oberflaeche]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read, packages: write }
+    steps:
+      - uses: actions/checkout@v6
+      - name: Anmelden
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/inventra" >> "$GITHUB_ENV"
+      - name: Ist die Version neu?
+        id: version
+        run: |
+          version=$(sed -n 's/^__version__ = "\([0-9]*\.[0-9]*\.[0-9]*\)"$/\1/p' backend/inventra/__init__.py)
+          [ -n "$version" ] || { echo "Keine gültige Version in backend/inventra/__init__.py"; exit 1; }
+          grep -q "^## $version " CHANGELOG.md || { echo "CHANGELOG.md enthält keinen Eintrag für $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          # Nur "gibt es nicht" zählt als neu, jeder andere Fehler bricht ab, damit keine Version überschrieben wird
+          if out=$(docker manifest inspect "$IMAGE:$version" 2>&1); then echo "$version ist schon veröffentlicht"
+          elif grep -qiE "manifest unknown|not found|no such manifest|denied" <<< "$out"; then echo "neu=ja" >> "$GITHUB_OUTPUT"
+          else echo "$out"; exit 1; fi
+      - name: Bauen
+        if: steps.version.outputs.neu == 'ja'
+        # Eigener Builder ohne Provenance: So entsteht ein einfaches Manifest, dessen Prüfsumme Unraid vergleichen kann.
+        run: |
+          docker buildx create --name inventra --driver docker-container
+          docker buildx build --builder inventra --provenance=false --pull --load -t "$IMAGE:$VERSION" .
+      - name: Vollständigen Stack starten und von der bisherigen Version aktualisieren
+        if: steps.version.outputs.neu == 'ja'
+        run: |
+          old=""; if docker pull -q "$IMAGE:stable"; then old=stable; fi
+          bash deploy/smoke-test.sh "$IMAGE" "$VERSION" "$old"
+      - name: Veröffentlichen
+        if: steps.version.outputs.neu == 'ja'
+        run: |
+          # Derselbe Builder liefert die eben geprüften Schichten aus seinem Zwischenspeicher
+          docker buildx build --builder inventra --provenance=false --push -t "$IMAGE:$VERSION" .
+          # Erst wenn die feste Version liegt, wandert der Zeiger, dem Unraid folgt
+          docker buildx imagetools create --prefer-index=false -t "$IMAGE:stable" "$IMAGE:$VERSION"

@@ -1,0 +1,6 @@
+# Veröffentlicht Oberfläche und MCP-Server auf Ports, wenn der Reverse Proxy nicht im selben Docker-Netz läuft
+services:
+  inventra-web:
+    ports: ["${INVENTRA_BIND:-127.0.0.1}:${INVENTRA_WEB_PORT:-8480}:8080"]
+  inventra-mcp:
+    ports: ["${INVENTRA_BIND:-127.0.0.1}:${INVENTRA_MCP_PORT:-8490}:8000"]

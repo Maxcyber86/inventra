@@ -1,0 +1,18 @@
+# Anzeige im Unraid Compose Manager und Anbindung an das vorhandene Netz des Reverse Proxys
+x-labels: &labels
+  net.unraid.docker.managed: composeman
+  net.unraid.docker.icon: ${INVENTRA_PUBLIC_URL}/icons/icon-192.png
+services:
+  inventra-web:
+    labels:
+      <<: *labels
+      net.unraid.docker.webui: ${INVENTRA_PUBLIC_URL}
+  inventra-api: { labels: *labels }
+  inventra-mcp: { labels: *labels }
+  inventra-worker: { labels: *labels }
+  inventra-print: { labels: *labels }
+  inventra-db: { labels: *labels }
+  inventra-backup: { labels: *labels }
+networks:
+  proxy:
+    external: true

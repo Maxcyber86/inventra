@@ -1,0 +1,136 @@
+#!/bin/bash
+# Inventra: Einrichtung auf dem NAS (Unraid), als root im Unraid-Terminal ausführen.
+#
+# Legt an:   @COMPOSE@   Compose-Projekt mit zufällig erzeugten Zugangsdaten in .env (600)
+#            @DATA@            Datenbank, Dateien, Sicherungen, Deploy-Skript
+#            ein Eintrag in /root/.ssh/authorized_keys, der nur das Deploy-Skript ausführen darf
+# Ändert keine anderen Container, Netzwerke oder Dateien. Mehrfaches Ausführen ist unschädlich: .env und Daten bleiben.
+# Rückgängig: bash installer.sh entfernen   (entzieht den Zugang und hält den Stack an, löscht keine Daten)
+set -euo pipefail
+umask 077
+DIR=@COMPOSE@
+DATA=@DATA@
+KEYS=/root/.ssh/authorized_keys
+# Nur aus diesen Netzen darf der Deploy-Schlüssel benutzt werden
+FROM=@DEPLOY_FROM@
+KEY='@PUBKEY@'
+MARK=inventra-deploy
+
+[ "$(id -u)" = 0 ] || { echo "Bitte als root ausführen."; exit 1; }
+if [ "${1:-}" = entfernen ]; then
+  for file in "$KEYS" /boot/config/ssh/root/authorized_keys; do
+    [ -e "$file" ] || continue
+    grep -v " $MARK\$" "$file" > /tmp/inventra-keys.$$ || true
+    cat /tmp/inventra-keys.$$ > "$file"; rm -f /tmp/inventra-keys.$$
+  done
+  [ ! -e "$DIR/compose.yaml" ] || docker compose --project-directory "$DIR" -p inventra stop || true
+  echo "Zugang entzogen, Stack angehalten. Daten liegen weiter unter $DATA."; exit 0
+fi
+
+echo "1/6 Voraussetzungen prüfen"
+[ -d "$(dirname "$DATA")" ] || { echo "$(dirname "$DATA") fehlt."; exit 1; }
+for tool in docker php flock openssl base64 tar; do command -v $tool > /dev/null || { echo "$tool fehlt."; exit 1; }; done
+docker compose version > /dev/null || { echo "Docker Compose fehlt."; exit 1; }
+docker network inspect @PROXY_NETWORK@ > /dev/null 2>&1 || { echo "Das Docker-Netz @PROXY_NETWORK@ fehlt."; exit 1; }
+for name in web api mcp worker print db backup; do
+  if [ ! -e "$DIR/compose.yaml" ] && docker container inspect "inventra-$name" > /dev/null 2>&1; then echo "Ein Container inventra-$name existiert bereits. Abbruch."; exit 1; fi
+done
+
+echo "2/6 Zugriff auf das Image prüfen"
+REPO=@IMAGE@
+until out=$(docker pull -q "$REPO:stable" 2>&1); do
+  case $out in *unauthorized*|*denied*|*authentication*) ;; *) echo "    Abbruch, es wurde nichts geändert: $out"; exit 1 ;; esac
+  echo "    Das Image ist nicht öffentlich. Dafür braucht das NAS ein Token (classic), das nur Pakete lesen darf (read:packages)."
+  read -rsp "    Token einfügen (Eingabe bleibt unsichtbar), Enter ohne Eingabe bricht ab: " token < /dev/tty; echo
+  [ -n "$token" ] || { echo "Abbruch, es wurde nichts geändert."; exit 1; }
+  read -rp "    GitHub-Benutzername: " name < /dev/tty
+  docker login ghcr.io -u "$name" --password-stdin <<< "$token" 2>&1 | grep -E 'Succeeded|denied|unauthorized|rror' || true
+  unset token
+done
+if [ -e /root/.docker/config.json ]; then
+  case $(readlink -f /root/.docker/config.json) in
+    /boot/*) echo "    Anmeldung ist dauerhaft gespeichert." ;;
+    *) echo "    Hinweis: Die Anmeldung liegt in $(readlink -f /root/.docker/config.json) und könnte nach einem Neustart des NAS fehlen." ;;
+  esac
+fi
+
+echo "3/6 Verzeichnisse und Dateien anlegen"
+mkdir -p "$DIR" "$DATA"/{db,files,backups,bin} "$DATA/backups/vor-update"
+chmod 755 "$DATA" "$DIR"; chown 70:70 "$DATA/db"; chown 10001:10001 "$DATA/files" "$DATA/backups" "$DATA/backups/vor-update"; chmod 700 "$DATA/bin"; chmod 750 "$DATA/files" "$DATA/backups"
+put() { base64 -d > "$1.neu"; chmod "$2" "$1.neu"; mv "$1.neu" "$1"; }
+@FILES@
+printf inventra > "$DIR/project_name"; printf Inventra > "$DIR/name"; [ -e "$DIR/autostart" ] || printf true > "$DIR/autostart"
+chmod 644 "$DIR"/{project_name,name,autostart}
+
+echo "4/6 Zugangsdaten erzeugen"
+if [ ! -s "$DIR/.env" ]; then
+  if [ -n "$(ls -A "$DATA/db")" ]; then echo "$DATA/db enthält schon eine Datenbank, aber $DIR/.env fehlt. Abbruch, damit nichts verloren geht."; exit 1; fi
+  cpus=$(nproc); web=''; batch=''
+  if [ "$cpus" -ge 30 ]; then web=0-3,16-29; batch=16-29; fi
+  net=$(docker network inspect @PROXY_NETWORK@ --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr ' ' '\n' | grep -v : | grep . | paste -sd, -)
+  cat > "$DIR/.env" <<ENV
+# Inventra – Zugangsdaten und Einstellungen. Rechte 600, nicht weitergeben.
+# stable: immer die neueste Version. Eine Nummer wie 1.1.0 hält Inventra auf diesem Stand.
+INVENTRA_VERSION=stable
+INVENTRA_PUBLIC_URL=@PUBLIC_URL@
+INVENTRA_MCP_PUBLIC_URL=@MCP_URL@
+INVENTRA_DATA=$DATA
+INVENTRA_IMAGE=$REPO
+INVENTRA_PROXY_NETWORK=@PROXY_NETWORK@
+INVENTRA_DB_ADMIN_PASSWORD=$(openssl rand -hex 24)
+INVENTRA_DB_PASSWORD=$(openssl rand -hex 24)
+# Verschlüsselt gespeicherte Schlüssel. Geht dieser Wert verloren, müssen hinterlegte API-Schlüssel neu eingetragen werden.
+INVENTRA_SECRET_KEY=$(openssl rand -hex 32)
+INVENTRA_SETUP_TOKEN=$(openssl rand -hex 16)
+INVENTRA_TRUSTED_PROXIES=172.16.0.0/12${net:+,$net}
+INVENTRA_CPUSET_WEB=$web
+INVENTRA_CPUSET_BATCH=$batch
+INVENTRA_BACKUP_AT=04:15
+INVENTRA_AI_MONTHLY_BUDGET_USD=10
+# Optional: Kontakt für Open Food Facts (E-Mail oder Website), E-Mail-Versand, Single Sign-on. Siehe docs/DEPLOYMENT.md
+INVENTRA_PRODUCT_API_CONTACT=
+ENV
+  chmod 600 "$DIR/.env"
+else
+  # Zugangsdaten bleiben. Neu hinzugekommene Angaben ergänzen, Version wieder den Veröffentlichungen folgen lassen.
+  cp -p "$DIR/.env" "$DIR/.env.vorher"
+  for line in "INVENTRA_DATA=$DATA" "INVENTRA_IMAGE=$REPO" "INVENTRA_PROXY_NETWORK=@PROXY_NETWORK@"; do
+    grep -q "^${line%%=*}=" "$DIR/.env" || printf '%s\n' "$line" >> "$DIR/.env"
+  done
+  echo "    .env ist vorhanden, die Zugangsdaten bleiben unverändert."
+fi
+docker compose --project-directory "$DIR" -p inventra -f "$DIR/compose.yaml" -f "$DIR/compose.override.yaml" config -q
+
+echo "5/6 Deploy-Zugang einrichten"
+add_key() {
+  touch "$1"; chmod 600 "$1" 2>/dev/null || true
+  [ -e "$1.vor-inventra" ] || cp "$1" "$1.vor-inventra"
+  { grep -v " $MARK\$" "$1" || true; echo "restrict,from=\"$FROM\",command=\"$DATA/bin/inventra-deploy\" $KEY $MARK"; } > /tmp/inventra-keys.$$
+  cat /tmp/inventra-keys.$$ > "$1"; rm -f /tmp/inventra-keys.$$
+}
+mkdir -p /root/.ssh
+add_key "$KEYS"
+# Unraid lädt /root beim Start neu. Liegt .ssh nicht ohnehin auf dem Stick, den Eintrag dort ergänzen.
+if [ -d /boot/config/ssh/root ] && ! [ /root/.ssh -ef /boot/config/ssh/root ]; then add_key /boot/config/ssh/root/authorized_keys; fi
+
+echo "6/6 Inventra starten oder aktualisieren"
+# Bis 1.3.1 gab es zwei von Hand geladene Images. Für ein Zurück entsteht daraus das gemeinsame Image der bisherigen Version.
+now=$(cat "$DATA/files/.version" 2>/dev/null || true)
+if [ -n "$now" ] && docker image inspect "inventra/api:$now" "inventra/web:$now" > /dev/null 2>&1 && ! docker image inspect "$REPO:$now" > /dev/null 2>&1; then
+  docker build -q -t "$REPO:$now" - > /dev/null <<BUILD || echo "    Hinweis: Ein Zurück auf $now ist nicht möglich."
+FROM $REPO:stable
+COPY --from=inventra/api:$now /opt/venv /opt/venv
+COPY --from=inventra/api:$now /app/inventra /app/inventra
+COPY --from=inventra/web:$now /usr/share/nginx/html /app/web
+BUILD
+fi
+"$DATA/bin/inventra-deploy" update
+
+echo
+if docker exec inventra-api python -c 'import json,urllib.request as u,sys; sys.exit(not json.load(u.urlopen("http://127.0.0.1:8000/api/v1/setup"))["needs_setup"])'; then
+  echo "Fertig. Öffne diesen Link und lege dein Konto an. Bitte nicht weitergeben:"
+  echo
+  echo "  @PUBLIC_URL@/einrichtung?token=$(sed -n 's/^INVENTRA_SETUP_TOKEN=//p' "$DIR/.env")"
+else
+  echo "Fertig. Aktualisieren geht ab jetzt im Compose Manager über „Update Stack“."
+fi

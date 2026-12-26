@@ -1,0 +1,106 @@
+#!/bin/bash
+# Einziger Befehl, den der Deploy-Schlüssel ausführen darf (authorized_keys: restrict,command=…).
+# Verwaltet nur das Compose-Projekt „inventra“. Eigene Dateien überträgt der Schlüssel nicht: Das Image kommt aus @IMAGE@,
+# die Compose-Datei aus dem Image der gewählten Version und nur, wenn pruefe-stack.php sie erlaubt.
+# .env, compose.override.yaml, dieses Skript und die Prüfung kann der Schlüssel nicht ändern.
+set -euo pipefail
+PATH=/usr/local/sbin:/usr/sbin:/sbin:/usr/local/bin:/usr/bin:/bin
+DIR=@COMPOSE@
+DATA=@DATA@
+LOG=$DATA/deploy.log
+IMAGE=@IMAGE@
+STACK='compose.yaml backup.sh db-init.sh'
+OLD=$DATA/bin/vorher
+read -r -a ARG <<< "${SSH_ORIGINAL_COMMAND:-${*:-}}"
+VERB=${ARG[0]:-help}; VALUE=${ARG[1]:-}
+VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-z.]{1,20})?$'
+SERVICES=' web api mcp worker print db backup '
+
+note() { echo "$(date '+%F %T') $*" | tee -a "$LOG"; }
+fail() { note "FEHLER: $*"; exit 1; }
+dc() { docker compose --project-directory "$DIR" -p inventra -f "$DIR/compose.yaml" -f "$DIR/compose.override.yaml" "$@"; }
+current() { sed -n 's/^INVENTRA_VERSION=//p' "$DIR/.env"; }
+set_version() { sed -i "s/^INVENTRA_VERSION=.*/INVENTRA_VERSION=$1/" "$DIR/.env"; }
+up() { dc up -d --wait --wait-timeout 600 --remove-orphans; }
+running() { docker exec inventra-api python -c 'import inventra; print(inventra.__version__)' 2>/dev/null || cat "$DATA/files/.version" 2>/dev/null || true; }
+refresh_stack() { # Übernimmt die Compose-Datei, die zum Image der Version gehört. Der bisherige Stand bleibt in $OLD.
+  local new box file changed='' json
+  new=$(mktemp -d); box=$(docker create "$IMAGE:$1") || return 1
+  docker cp -q "$box:/app/deploy/." "$new" 2> /dev/null || { docker rm "$box" > /dev/null; rm -rf "$new"; return 0; } # ältere Version ohne Compose-Datei
+  docker rm "$box" > /dev/null
+  for file in $STACK; do
+    [ -f "$new/$file" ] && [ ! -L "$new/$file" ] || { note "Im Image fehlt $file"; rm -rf "$new"; return 1; }
+    cmp -s "$new/$file" "$DIR/$file" || changed=1
+  done
+  if [ -n "$changed" ]; then
+    # Schlüsselwörter, die beim Einlesen fremde Dateien nachladen, fallen vor der eigentlichen Prüfung auf
+    if grep -vE '^[[:space:]]*#' "$new/compose.yaml" | grep -E '\\|(env_file|include|extends|configs|secrets|build|label_file|credential_spec)' > /dev/null; then
+      note "Compose-Datei abgelehnt: nicht erlaubtes Schlüsselwort"; rm -rf "$new"; return 1
+    fi
+    json=$(docker compose --project-directory "$DIR" -p inventra -f "$new/compose.yaml" -f "$DIR/compose.override.yaml" config --format json) &&
+      php "$DATA/bin/pruefe-stack.php" "$DATA" "$DIR" <<< "$json" 2> >(tee -a "$LOG" >&2) || { rm -rf "$new"; return 1; }
+    mkdir -p "$OLD"
+    for file in $STACK; do cp -p "$DIR/$file" "$OLD/$file"; done
+    running > "$OLD/version"
+    # An Ort und Stelle schreiben: Laufende Container haben die Skripte eingebunden
+    for file in $STACK; do cat "$new/$file" > "$DIR/$file"; done
+    note "Compose-Datei der neuen Version übernommen"
+  fi
+  rm -rf "$new"
+}
+old_stack() { # Compose-Datei zurückholen, wenn sie zur Version gehört
+  local file
+  [ "$(cat "$OLD/version" 2>/dev/null)" = "$1" ] || return 0
+  for file in $STACK; do cat "$OLD/$file" > "$DIR/$file"; done
+  rm -f "$OLD/version"; note "Compose-Datei von $1 wieder eingesetzt"
+}
+back() { # back VERSION: hält die Version fest, damit ein Auto-Update sie nicht gleich wieder ersetzt
+  local app="inventra-web inventra-api inventra-mcp inventra-worker inventra-print" from dump
+  from=$(cat "$DATA/files/.version" 2>/dev/null || true)
+  dc stop $app; set_version "$1"; old_stack "$1"
+  # Kennt die alte Version das Schema nicht, hilft nur der Datenbankstand von vor der Aktualisierung
+  if ! dc run --rm --no-deps -T inventra-api alembic upgrade head > /dev/null 2>&1; then
+    dump=$(cd "$DATA/backups/vor-update" && ls -1 -- *-"$1"-vor-"$from".dump 2>/dev/null | sort | tail -1)
+    [ -n "$dump" ] || fail "Keine passende Sicherung für $1 gefunden, siehe docs/BACKUP_RESTORE.md."
+    note "Datenbank aus $dump wird eingespielt"; docker exec inventra-backup sh /backup.sh restore "/backups/vor-update/$dump" || fail "Wiederherstellung fehlgeschlagen."
+  fi
+  up || fail "$1 startet nicht."
+}
+clean() { # Nicht mehr verwendete eigene Images entfernen, die vorherige Version bleibt
+  local keep; keep=$(running)
+  docker images --format '{{.Repository}}:{{.Tag}}' | grep -E "^($IMAGE|inventra/(api|web)):" | grep -vE ":(stable|$keep|$(cat "$DATA/files/.version-vorher" 2>/dev/null || echo -))$" | xargs -r docker rmi > /dev/null 2>&1 || true
+}
+
+exec 9> "$DATA/deploy.lock"
+case "$VERB" in update|zurueck|start|stop) flock -n 9 || fail "Es läuft bereits ein Vorgang." ;; esac
+
+case "$VERB" in
+  update) # Neueste freigegebene Version (stable) oder eine bestimmte, mit automatischem Zurück
+    target=${VALUE:-stable}
+    [[ $target == stable || $target =~ $VERSION_RE ]] || fail "Ungültige Version."
+    selected=$(current); before=$(running)
+    if [ -n "$(dc ps -q --status running inventra-backup 2>/dev/null)" ]; then
+      note "Sicherung vor der Aktualisierung"; docker exec inventra-backup sh /backup.sh now || fail "Sicherung fehlgeschlagen, es wurde nichts geändert."
+    fi
+    set_version "$target"
+    docker pull -q "$IMAGE:$target" > /dev/null || { set_version "$selected"; fail "Das Image von $target ist nicht abrufbar, es wurde nichts geändert."; }
+    refresh_stack "$target" || { set_version "$selected"; fail "Die Compose-Datei von $target wurde nicht übernommen, es wurde nichts geändert."; }
+    if ! up; then
+      dc ps -a; dc logs --tail 40 inventra-api || true
+      [[ $before =~ $VERSION_RE ]] || fail "$target startet nicht."
+      note "$target startet nicht, zurück zu $before"; back "$before"; fail "Es läuft wieder $before."
+    fi
+    note "Version $(running) läuft (vorher ${before:-unbekannt})"; clean ;;
+  zurueck) # Vorherige Version, bei geändertem Schema samt Datenbankstand von vor der Aktualisierung
+    before=$(cat "$DATA/files/.version-vorher" 2>/dev/null || true)
+    [[ $before =~ $VERSION_RE ]] || fail "Es ist keine vorherige Version bekannt."
+    note "Zurück von $(running) zu $before"; back "$before"; note "Version $before läuft. Wieder aktualisieren: update" ;;
+  start) up; note "Gestartet" ;;
+  stop) dc stop; note "Angehalten" ;;
+  status) echo "Version $(running), eingestellt: $(current)"; dc ps -a --format 'table {{.Name}}\t{{.Status}}'; docker stats --no-stream --format '{{.Name}} {{.MemUsage}} {{.CPUPerc}}' inventra-{web,api,mcp,worker,print,db,backup} 2>/dev/null || true; cat "$DATA/backups/status.json" 2>/dev/null || true; echo; du -sh "$DATA"/{db,files,backups} 2>/dev/null || true ;;
+  logs)
+    [[ $SERVICES == *" $VALUE "* && -n $VALUE ]] || fail "Dienst: web api mcp worker print db backup"
+    dc logs --no-color --tail 200 "inventra-$VALUE" ;;
+  backup) docker exec inventra-backup sh /backup.sh now ;;
+  *) echo "Befehle: update [VERSION] | zurueck | start | stop | status | logs DIENST | backup" ;;
+esac

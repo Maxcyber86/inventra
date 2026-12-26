@@ -1,0 +1,212 @@
+# Inventra – vollständiger Stack. Einrichten: bash setup.sh https://inventra.example.org, Anleitung in docs/DEPLOYMENT.md
+# Zugangsdaten stehen ausschließlich in .env (Rechte 600) neben dieser Datei.
+# INVENTRA_VERSION=stable folgt jeder neuen Version, eine Nummer hält sie fest.
+name: inventra
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: *logging
+
+x-app: &app
+  <<: *hardening
+  image: ${INVENTRA_IMAGE:-ghcr.io/maxcyber86/inventra}:${INVENTRA_VERSION:-stable}
+  user: "10001:10001"
+  init: true
+  tmpfs: ["/tmp:size=256m,mode=1777"]
+  cpuset: ${INVENTRA_CPUSET_WEB:-}
+  environment: &env
+    TZ: ${TZ:-Europe/Berlin}
+    INVENTRA_ENV: production
+    INVENTRA_PUBLIC_URL: ${INVENTRA_PUBLIC_URL}
+    INVENTRA_MCP_PUBLIC_URL: ${INVENTRA_MCP_PUBLIC_URL}
+    INVENTRA_DATABASE_URL: postgresql+psycopg://inventra:${INVENTRA_DB_PASSWORD}@inventra-db:5432/inventra
+    INVENTRA_SECRET_KEY: ${INVENTRA_SECRET_KEY}
+    INVENTRA_SETUP_TOKEN: ${INVENTRA_SETUP_TOKEN}
+    INVENTRA_TRUSTED_PROXIES: ${INVENTRA_TRUSTED_PROXIES:-172.16.0.0/12}
+    INVENTRA_ANTHROPIC_API_KEY: ${INVENTRA_ANTHROPIC_API_KEY:-}
+    INVENTRA_AI_MONTHLY_BUDGET_USD: ${INVENTRA_AI_MONTHLY_BUDGET_USD:-10}
+    INVENTRA_PRODUCT_API_CONTACT: ${INVENTRA_PRODUCT_API_CONTACT:-}
+    INVENTRA_SMTP_HOST: ${INVENTRA_SMTP_HOST:-}
+    INVENTRA_SMTP_PORT: ${INVENTRA_SMTP_PORT:-587}
+    INVENTRA_SMTP_USER: ${INVENTRA_SMTP_USER:-}
+    INVENTRA_SMTP_PASSWORD: ${INVENTRA_SMTP_PASSWORD:-}
+    INVENTRA_SMTP_FROM: ${INVENTRA_SMTP_FROM:-}
+    INVENTRA_OIDC_ISSUER: ${INVENTRA_OIDC_ISSUER:-}
+    INVENTRA_OIDC_CLIENT_ID: ${INVENTRA_OIDC_CLIENT_ID:-}
+    INVENTRA_OIDC_CLIENT_SECRET: ${INVENTRA_OIDC_CLIENT_SECRET:-}
+    INVENTRA_OIDC_LABEL: ${INVENTRA_OIDC_LABEL:-Single Sign-on}
+    INVENTRA_VAPID_SUBJECT: ${INVENTRA_VAPID_SUBJECT:-}
+  volumes:
+    - ${INVENTRA_DATA:-./data}/files:/data
+    - ${INVENTRA_DATA:-./data}/backups:/backups:ro
+  depends_on:
+    inventra-db: { condition: service_healthy }
+
+services:
+  inventra-web:
+    <<: *hardening
+    # Dasselbe Image, aber ohne Zugangsdaten und ohne Datenverzeichnis
+    image: ${INVENTRA_IMAGE:-ghcr.io/maxcyber86/inventra}:${INVENTRA_VERSION:-stable}
+    container_name: inventra-web
+    user: "10001:10001"
+    command: [env, LD_LIBRARY_PATH=/opt/nginx/lib, /opt/nginx/nginx, -e, /dev/stderr, -c, /opt/nginx/nginx.conf]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cpuset: ${INVENTRA_CPUSET_WEB:-}
+    mem_limit: 256m
+    pids_limit: 100
+    networks: [internal, proxy]
+    depends_on:
+      inventra-api: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  inventra-api:
+    <<: *app
+    container_name: inventra-api
+    # Nur die API darf vor einem Versionswechsel eine Sicherung ablegen, die übrigen Backups bleiben schreibgeschützt
+    volumes:
+      - ${INVENTRA_DATA:-./data}/files:/data
+      - ${INVENTRA_DATA:-./data}/backups:/backups:ro
+      - ${INVENTRA_DATA:-./data}/backups/vor-update:/backups/vor-update
+    mem_limit: 1g
+    pids_limit: 200
+    networks: [internal, egress]
+    stop_grace_period: 20s
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      # Vor einem Versionswechsel wird hier erst gesichert und migriert
+      start_period: 300s
+      start_interval: 3s
+
+  inventra-mcp:
+    <<: *app
+    container_name: inventra-mcp
+    command: [sh, -c, 'exec uvicorn inventra.mcp_server:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips "$$INVENTRA_TRUSTED_PROXIES" --no-access-log --no-server-header --timeout-graceful-shutdown 10']
+    mem_limit: 512m
+    pids_limit: 200
+    networks: [internal, proxy]
+    depends_on:
+      inventra-api: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 30s
+
+  inventra-worker:
+    <<: *app
+    container_name: inventra-worker
+    command: [python, -m, inventra.worker, default]
+    cpuset: ${INVENTRA_CPUSET_BATCH:-}
+    mem_limit: 1g
+    pids_limit: 200
+    networks: [internal, egress]
+    stop_grace_period: 35s
+    depends_on: &after_api
+      inventra-api: { condition: service_healthy }
+    healthcheck: &beat
+      test: [CMD, python, -c, "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/inventra-worker') > 60)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  inventra-print:
+    <<: *app
+    container_name: inventra-print
+    command: [python, -m, inventra.worker, print]
+    cpuset: ${INVENTRA_CPUSET_BATCH:-}
+    mem_limit: 512m
+    pids_limit: 100
+    networks: [internal, egress]
+    stop_grace_period: 35s
+    depends_on: *after_api
+    healthcheck: *beat
+
+  inventra-db:
+    image: postgres:18-alpine
+    container_name: inventra-db
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+    cpuset: ${INVENTRA_CPUSET_WEB:-}
+    mem_limit: 1g
+    shm_size: 256m
+    stop_grace_period: 60s
+    command: [postgres, -c, shared_buffers=256MB, -c, effective_cache_size=768MB, -c, maintenance_work_mem=96MB, -c, work_mem=8MB, -c, random_page_cost=1.1, -c, max_connections=80, -c, log_min_duration_statement=1000, -c, log_connections=off]
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      POSTGRES_PASSWORD: ${INVENTRA_DB_ADMIN_PASSWORD}
+      INVENTRA_DB_PASSWORD: ${INVENTRA_DB_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--data-checksums --locale-provider=icu --icu-locale=de-DE --encoding=UTF8"
+    volumes:
+      - ${INVENTRA_DATA:-./data}/db:/var/lib/postgresql
+      - ./db-init.sh:/docker-entrypoint-initdb.d/10-inventra.sh:ro
+    networks: [internal]
+    healthcheck:
+      # Über TCP: Während der Ersteinrichtung lauscht PostgreSQL nur auf dem lokalen Socket
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres, -d, inventra]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
+
+  inventra-backup:
+    <<: *hardening
+    image: postgres:18-alpine
+    container_name: inventra-backup
+    user: "10001:10001"
+    init: true
+    entrypoint: [sh, /backup.sh]
+    command: [loop]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cpuset: ${INVENTRA_CPUSET_BATCH:-}
+    mem_limit: 512m
+    pids_limit: 50
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      PGHOST: inventra-db
+      PGUSER: postgres
+      PGPASSWORD: ${INVENTRA_DB_ADMIN_PASSWORD}
+      BACKUP_AT: ${INVENTRA_BACKUP_AT:-04:15}
+      KEEP_DAILY: ${INVENTRA_BACKUP_KEEP_DAILY:-14}
+      KEEP_WEEKLY: ${INVENTRA_BACKUP_KEEP_WEEKLY:-8}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ${INVENTRA_DATA:-./data}/backups:/backups
+      - ${INVENTRA_DATA:-./data}/files:/files:ro
+    networks: [internal]
+    depends_on:
+      inventra-db: { condition: service_healthy }
+    healthcheck:
+      # Gesund, solange das letzte erfolgreiche Backup jünger als 26 Stunden ist
+      test: [CMD, sh, /backup.sh, check]
+      interval: 5m
+      timeout: 10s
+      retries: 3
+      start_period: 5m
+
+networks:
+  internal:
+    internal: true
+  egress:
+  # Hier hängen nur Oberfläche und MCP-Server. compose.port.yaml veröffentlicht Ports, sonst das Netz des eigenen Reverse Proxys verwenden.
+  proxy:
+    name: ${INVENTRA_PROXY_NETWORK:-inventra-proxy}

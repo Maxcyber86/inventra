@@ -1,0 +1,9 @@
+# Baut das Image aus dem Quellcode, statt es herunterzuladen: docker compose build
+x-local: &local
+  image: inventra-local:latest
+services:
+  inventra-web: { <<: *local, build: { context: .. } }
+  inventra-api: *local
+  inventra-mcp: *local
+  inventra-worker: *local
+  inventra-print: *local
