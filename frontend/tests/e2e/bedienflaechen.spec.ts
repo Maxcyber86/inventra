@@ -1,11 +1,10 @@
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { DIALOGS, PAGES, type Path } from './seiten'
+import { VIEWS } from './seiten'
 
 /** Größe, Abstand und Überlappung aller Schaltflächen und Felder, vom kleinsten iPhone bis zum Rechner. */
 const AUDIT = fileURLToPath(new URL('./bedienflaechen.js', import.meta.url))
 const SIZES = [{ width: 320, height: 568 }, { width: 393, height: 852 }, { width: 1440, height: 900 }]
-const VIEWS: [string, Path, (string | RegExp)[]][] = [...PAGES.map(([n, p]) => [n, p, []] as [string, Path, string[]]), ...DIALOGS.map(([n, p, c]) => [`Dialog ${n}`, p, c] as [string, Path, (string | RegExp)[]])]
 
 test.beforeEach(({ page: _ }, info) => test.skip(info.project.name !== 'iphone', 'Die Größen stellt dieser Test selbst ein'))
 for (const [name, path, clicks] of VIEWS) {

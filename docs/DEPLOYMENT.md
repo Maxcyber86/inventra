@@ -57,7 +57,7 @@ Erreicht der Proxy Inventra aus einem anderen Netz als `172.16.0.0/12`, gehört 
 docker compose pull && docker compose up -d --wait
 ```
 
-`INVENTRA_VERSION=stable` folgt jeder neuen Version, eine Nummer wie `1.3.2` hält sie fest. Ändert sich die Compose-Datei, weist der [Changelog](../CHANGELOG.md) darauf hin, dann vorher `git pull`.
+`INVENTRA_VERSION=stable` folgt jeder neuen Version, eine Nummer wie `1.3.3` hält sie fest. Ändert sich die Compose-Datei, weist der [Changelog](../CHANGELOG.md) darauf hin, dann vorher `git pull`.
 
 Bei jedem Versionswechsel sichert Inventra vor dem Start selbst die Datenbank nach `backups/vor-update` (die letzten 5 bleiben). Schlägt diese Sicherung fehl und wäre eine Änderung am Datenbankschema nötig, startet die neue Version nicht und die Datenbank bleibt unverändert.
 

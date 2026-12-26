@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { DataCard } from '@/components/chat-parts'
 
-vi.mock('@/lib/data', () => ({ useSession: () => ({ canWrite: true }), useAction: () => ({ busy: false, run: vi.fn() }) }))
+vi.mock('@/lib/data', () => ({ ME: ['/auth/me'], useSession: () => ({ canWrite: true }), useAction: () => ({ busy: false, run: vi.fn() }) }))
 const show = (card: string, data: unknown) => renderToString(<MemoryRouter><DataCard card={card} data={data} /></MemoryRouter>)
 
 describe('Karten im Assistenten', () => {

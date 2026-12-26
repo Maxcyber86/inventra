@@ -21,11 +21,12 @@ export default defineConfig({
   },
   projects: [
     { name: 'setup', testMatch: /auth\.setup\.ts/ },
-    { name: 'iphone', use: { ...iphone, storageState: 'test-results/.auth.json' }, dependencies: ['setup'], testIgnore: /(einrichtung|offline)\.spec/ },
+    { name: 'iphone', use: { ...iphone, storageState: 'test-results/.auth.json' }, dependencies: ['setup'], testIgnore: /(einrichtung|offline|karg)\.spec/ },
     { name: 'ipad', use: { ...ipad, storageState: 'test-results/.auth.json' }, dependencies: ['setup'], testMatch: /ansichten\.spec/ },
-    { name: 'desktop', use: { viewport: { width: 1440, height: 900 }, storageState: 'test-results/.auth.json' }, dependencies: ['setup'], testIgnore: /(einrichtung|offline)\.spec/ },
+    { name: 'desktop', use: { viewport: { width: 1440, height: 900 }, storageState: 'test-results/.auth.json' }, dependencies: ['setup'], testIgnore: /(einrichtung|offline|karg)\.spec/ },
     { name: 'offline', use: { ...iphone, storageState: 'test-results/.auth.json', serviceWorkers: 'allow' }, dependencies: ['setup'], testMatch: /offline\.spec/ },
     { name: 'einrichtung', use: { ...iphone, baseURL: 'http://localhost:4174' }, testMatch: /einrichtung\.spec/ },
+    { name: 'karg', use: { ...iphone, baseURL: 'http://localhost:4174' }, dependencies: ['einrichtung'], testMatch: /karg\.spec/ },
   ],
   webServer: [
     { command: `${server} 8010`, url: 'http://127.0.0.1:8010/api/v1/setup', timeout: 120_000, reuseExistingServer: true, env },

@@ -1,7 +1,7 @@
 import { createStore, del, get, set, clear } from 'idb-keyval'
 import { useSyncExternalStore } from 'react'
 import { api, ApiError } from './api'
-import { queryClient, showError } from './data'
+import { ME, queryClient, showError } from './data'
 
 /**
  * Zwei Aufgaben:
@@ -12,15 +12,22 @@ import { queryClient, showError } from './data'
  */
 const store = createStore('inventra', 'cache')
 const SKIP = ['/ai/', '/tokens', '/audit', '/system', '/auth/sessions', '/auth/passkeys', '/oauth']
+/** Bleibt auch nach einem Update lesbar, damit die Einkaufsliste beim ersten Start ohne Empfang nicht fehlt. */
+const KEEP = [ME[0]!, '/household', '/meta', '/shopping/']
 const DAY = 86_400_000
 
-interface Saved { at: number; queries: { key: unknown[]; data: unknown; at: number }[] }
+interface Saved { at: number; version?: string; queries: { key: unknown[]; data: unknown; at: number }[] }
 
+/**
+ * Der gespeicherte Stand gehört zu der App-Version, die ihn geschrieben hat. Eine neuere Version darf Felder
+ * voraussetzen, die darin noch fehlen, und lädt deshalb alles außer dem Nötigsten neu.
+ */
 export async function restoreCache(): Promise<void> {
   try {
     const saved = await get<Saved>('queries', store)
     if (!saved || Date.now() - saved.at > 14 * DAY) return
-    for (const q of saved.queries) queryClient.setQueryData(q.key, q.data, { updatedAt: q.at })
+    const usable = saved.version === __APP_VERSION__ ? saved.queries : saved.queries.filter((q) => KEEP.some((k) => String(q.key[0]).startsWith(k)))
+    for (const q of usable) queryClient.setQueryData(q.key, q.data, { updatedAt: q.at })
   } catch {
     // Ohne lokalen Speicher (privates Fenster) läuft alles normal weiter
   }
@@ -36,9 +43,18 @@ export function persistCache() {
         .filter((q) => q.state.status === 'success' && q.state.data && !SKIP.some((s) => String(q.queryKey[0]).startsWith(s)))
         .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt).slice(0, 80)
         .map((q) => ({ key: [...q.queryKey], data: q.state.data, at: q.state.dataUpdatedAt }))
-      if (queries.some((q) => q.key[0] === '/auth/me')) void set('queries', { at: Date.now(), queries } satisfies Saved, store).catch(() => {})
+      if (queries.some((q) => q.key[0] === '/auth/me')) void set('queries', { at: Date.now(), version: __APP_VERSION__, queries } satisfies Saved, store).catch(() => {})
     }, 1500)
   })
+}
+
+/** Nach einem Anzeigefehler: Daten, die gerade keine Ansicht nutzt, neu vom Server holen statt aus dem Zwischenspeicher. */
+export const refetchUnused = () => queryClient.removeQueries({ type: 'inactive', predicate: (q) => q.queryKey[0] !== ME[0] })
+
+/** Verwirft den gespeicherten Stand. Die Warteschlange der Einkaufsliste bleibt erhalten. */
+export async function forgetCache() {
+  clearTimeout(timer)
+  await del('queries', store).catch(() => {})
 }
 
 export async function forgetEverything() {

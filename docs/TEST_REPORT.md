@@ -1,6 +1,6 @@
 # Testbericht
 
-Stand 26.12.2026, Version 1.3.2. Unterschieden wird zwischen drei Umgebungen:
+Stand 26.12.2026, Version 1.3.3. Unterschieden wird zwischen drei Umgebungen:
 
 - **A Automatische Tests:** Backend gegen echtes PostgreSQL 18, Oberfläche in Chromium mit echtem Backend.
 - **B Probebetrieb:** alle sieben Container mit den produktiven Images hinter einem HTTPS-Proxy mit HTTP/2, leere Datenbank, `frontend/tests/abnahme.mjs`.
@@ -12,10 +12,12 @@ Stand 26.12.2026, Version 1.3.2. Unterschieden wird zwischen drei Umgebungen:
 |---|---|
 | Backend: Einheit, Integration, API, Mandantentrennung, MCP, Single Sign-on, Migration, Versionswechsel, Nährwerte, Push | 185 bestanden |
 | Oberfläche: Einheitentests | 34 bestanden |
-| Browsertests gesamt (Chromium, Maße von iPhone, iPad und Desktop) | 343 bestanden, 0 fehlgeschlagen |
+| Browsertests gesamt (Chromium, Maße von iPhone, iPad und Desktop) | 409 bestanden, 0 fehlgeschlagen |
 | davon Ansichten hell und dunkel: WCAG 2.2 AA (axe), Überläufe, Konsolenfehler | bestanden |
 | davon Größe, Abstand und Ausrichtung aller Schaltflächen und Felder in Seiten und Dialogen | bestanden |
 | davon Bedienabläufe, Assistent, Ernährung, Push, Offline-Einkaufsliste, Ersteinrichtung, Bildvergleich | bestanden |
+| davon alle Ansichten und Dialoge mit fehlenden Werten, leerem Haushalt, nur Pflichtangaben und altem Stand auf dem Gerät | bestanden |
+| Update von 1.3.2 über „Aktualisieren“ mit einem gespeicherten Artikel aus früherer Version: Absturz in 1.3.2 nachgestellt, in 1.3.3 behoben | bestanden |
 | Stichprobe aller Seiten in WebKit (Engine von Safari) bei 320 und 393 Pixel Breite, Stand 1.3.0 | ohne Befund |
 | Abnahme im Probebetrieb (B) | 25 von 25 |
 | ruff, mypy strict, eslint, TypeScript strict | ohne Befund |
